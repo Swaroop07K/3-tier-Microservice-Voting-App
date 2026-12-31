@@ -1,5 +1,18 @@
 # Project 29 — AWS Microservices CI/CD with GitOps
 
+## Implementation Results
+
+- Successfully deployed five microservices on Amazon EKS.
+- Automated container builds and integration tests using GitHub Actions.
+- Published SHA-tagged Docker images to Docker Hub.
+- Implemented automatic GitOps reconciliation with Argo CD.
+- Verified unattended deployment of application updates.
+- Successfully rolled back from version 3 to version 2 using Git.
+- Validated Redis-to-PostgreSQL vote processing.
+- Used a single c7i-flex.large managed Kubernetes worker node.
+
+This project is a demonstration environment, not a production HA deployment.
+
 AWS adaptation of the actual NotHarshhaa DevOps Project 29 folder (three-tier voting application, originally Azure DevOps + ACR + AKS + Argo CD). The repository's overview table has a different description; this package follows the folder README.
 
 **Source:** https://github.com/NotHarshhaa/DevOps-Projects/tree/master/DevOps-Project-29  
