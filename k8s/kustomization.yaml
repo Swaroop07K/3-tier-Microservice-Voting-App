@@ -6,10 +6,10 @@ resources:
 images:
   - name: voting-vote
     newName: docker.io/swaroop07k/vottingapp-vote
-    newTag: "34b17d6439970580b15d6746eeb912de68353300"
+    newTag: "2660fa597ccaa6b1bb2b757a450adcc457b13251"
   - name: voting-result
     newName: docker.io/swaroop07k/vottingapp-result
-    newTag: "34b17d6439970580b15d6746eeb912de68353300"
+    newTag: "2660fa597ccaa6b1bb2b757a450adcc457b13251"
   - name: voting-worker
     newName: docker.io/swaroop07k/vottingapp-worker
-    newTag: "34b17d6439970580b15d6746eeb912de68353300"
+    newTag: "2660fa597ccaa6b1bb2b757a450adcc457b13251"
