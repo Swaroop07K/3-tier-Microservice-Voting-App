@@ -3,14 +3,14 @@ kind: Kustomization
 namespace: voting
 resources:
   - app.yaml
-# CI replaces these placeholders after all three ECR images are available.
+# CI replaces these placeholders after all three Docker Hub images are available.
 images:
   - name: voting-vote
-    newName: replace-me.invalid/project29/vote
+    newName: replace-me.invalid/vottingapp-vote
     newTag: bootstrap
   - name: voting-result
-    newName: replace-me.invalid/project29/result
+    newName: replace-me.invalid/vottingapp-result
     newTag: bootstrap
   - name: voting-worker
-    newName: replace-me.invalid/project29/worker
+    newName: replace-me.invalid/vottingapp-worker
     newTag: bootstrap

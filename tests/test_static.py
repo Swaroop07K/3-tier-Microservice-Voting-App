@@ -56,9 +56,12 @@ class TestAWSStarter(unittest.TestCase):
         w = yaml.load((ROOT/".github/workflows/ci-gitops.yml").read_text(),Loader=yaml.BaseLoader)
         self.assertEqual(w["on"]["push"]["branches"],["main"])
         self.assertNotIn("k8s/**",w["on"]["push"]["paths"])
-        self.assertEqual(w["jobs"]["build-test-publish"]["permissions"]["id-token"],"write")
+        self.assertEqual(w["jobs"]["build-test-publish"]["permissions"]["id-token"],"none")
         self.assertEqual(w["jobs"]["update-gitops"]["needs"],"build-test-publish")
         self.assertEqual(w["jobs"]["update-gitops"]["permissions"]["contents"],"write")
+        self.assertNotIn("AWS_ROLE_ARN",(ROOT/".github/workflows/ci-gitops.yml").read_text())
+        self.assertNotIn("aws-actions/configure-aws-credentials",(ROOT/".github/workflows/ci-gitops.yml").read_text())
+        self.assertIn("secrets.DOCKERHUB_TOKEN",(ROOT/".github/workflows/ci-gitops.yml").read_text())
         self.assertNotIn("--force",(ROOT/".github/workflows/ci-gitops.yml").read_text())
 
     def test_gitops_image_writer(self):
@@ -67,17 +70,17 @@ class TestAWSStarter(unittest.TestCase):
             (root/"k8s").mkdir(); (root/"scripts").mkdir()
             script=root/"scripts/update-images.sh"
             shutil.copy(ROOT/"scripts/update-images.sh",script)
-            reg="123456789012.dkr.ecr.ap-south-1.amazonaws.com"
+            namespace="demo-user"
             sha="abcdef0123456789abcdef0123456789abcdef01"
-            subprocess.run(["bash",str(script),reg,sha],check=True)
+            subprocess.run(["bash",str(script),namespace,sha],check=True)
             k=yaml.safe_load((root/"k8s/kustomization.yaml").read_text())
             self.assertEqual(k["namespace"],"voting")
             self.assertEqual({i["name"] for i in k["images"]},{"voting-vote","voting-result","voting-worker"})
             for i in k["images"]:
-                self.assertTrue(i["newName"].startswith(reg+"/project29/"))
+                self.assertEqual(i["newName"], "docker.io/"+namespace+"/vottingapp-"+i["name"].removeprefix("voting-"))
                 self.assertEqual(i["newTag"],sha)
             before=(root/"k8s/kustomization.yaml").read_bytes()
-            invalid=subprocess.run(["bash",str(script),"bad-registry","latest"],capture_output=True)
+            invalid=subprocess.run(["bash",str(script),"bad/namespace",sha],capture_output=True)
             self.assertNotEqual(invalid.returncode,0)
             self.assertEqual(before,(root/"k8s/kustomization.yaml").read_bytes())
 

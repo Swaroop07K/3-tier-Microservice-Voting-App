@@ -1,4 +1,4 @@
-name: Project 29 AWS CI and GitOps
+name: Project 29 AWS CI and GitOps (Docker Hub)
 on:
   push:
     branches: [main]
@@ -22,38 +22,43 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
-      id-token: write
+      id-token: none
     outputs:
-      registry: ${{ steps.publish.outputs.registry }}
+      namespace: ${{ steps.publish.outputs.namespace }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify application source is present
+        run: |
+          set -euo pipefail
+          for service in vote result worker; do
+            if [[ ! -f "upstream/$service/Dockerfile" ]]; then
+              echo "::error::Missing upstream/$service/Dockerfile. Import the source on your workstation and commit upstream/ to GitHub."
+              exit 1
+            fi
+          done
       - name: Build and integration test all services
         run: |
           docker compose up -d --build
           bash scripts/smoke-compose.sh
-      - name: Configure AWS temporary credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ap-south-1
-      - name: Publish commit-tagged images
+      - name: Publish commit-tagged images to Docker Hub
         id: publish
         shell: bash
+        env:
+          HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          account="$(aws sts get-caller-identity --query Account --output text)"
-          registry="$account.dkr.ecr.ap-south-1.amazonaws.com"
-          aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin "$registry"
+          [[ "$HUB_USER" =~ ^[a-z0-9][a-z0-9_-]{1,38}$ ]] || { echo "Invalid or missing Docker Hub username"; exit 2; }
+          [[ -n "$HUB_TOKEN" ]] || { echo "Missing Docker Hub token"; exit 2; }
+          printf '%s' "$HUB_TOKEN" | docker login --username "$HUB_USER" --password-stdin
+          trap 'docker logout >/dev/null 2>&1 || true' EXIT
           for service in vote result worker; do
-            if aws ecr describe-images --region ap-south-1 --repository-name "project29/$service" --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
-              echo "Reusing immutable image from an earlier attempt: $service"
-            else
-              docker tag "project29-$service:local" "$registry/project29/$service:$GITHUB_SHA"
-              docker push "$registry/project29/$service:$GITHUB_SHA"
-            fi
-            aws ecr describe-images --region ap-south-1 --repository-name "project29/$service" --image-ids imageTag="$GITHUB_SHA" >/dev/null
+            target="docker.io/$HUB_USER/vottingapp-$service:$GITHUB_SHA"
+            docker tag "project29-$service:local" "$target"
+            docker push "$target"
+            docker manifest inspect "$target" >/dev/null
           done
-          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "namespace=$HUB_USER" >> "$GITHUB_OUTPUT"
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color
@@ -72,7 +77,7 @@ jobs:
           fetch-depth: 0
       - name: Update desired image versions
         env:
-          REGISTRY: ${{ needs.build-test-publish.outputs.registry }}
+          HUB_NAMESPACE: ${{ needs.build-test-publish.outputs.namespace }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -83,7 +88,7 @@ jobs:
             exit 1
           fi
           git checkout --detach "$SOURCE_SHA"
-          bash scripts/update-images.sh "$REGISTRY" "$SOURCE_SHA"
+          bash scripts/update-images.sh "$HUB_NAMESPACE" "$SOURCE_SHA"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add k8s/kustomization.yaml

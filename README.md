@@ -5,7 +5,7 @@ AWS adaptation of the actual NotHarshhaa DevOps Project 29 folder (three-tier vo
 **Source:** https://github.com/NotHarshhaa/DevOps-Projects/tree/master/DevOps-Project-29  
 **Application:** https://github.com/dockersamples/example-voting-app
 
-This starter uses GitHub Actions + Amazon ECR + Amazon EKS + Argo CD. It preserves the original application's Python vote service, Node.js results service, .NET worker, Redis queue and PostgreSQL database. It does not include the upstream app bytes; the import script obtains them from the official Docker Samples repository and records the commit. No Azure accounts or long-lived AWS access keys in GitHub are required.
+This starter uses GitHub Actions + Docker Hub + Amazon EKS + Argo CD. It preserves the original application's Python vote service, Node.js results service, .NET worker, Redis queue and PostgreSQL database. It does not include the upstream app bytes; the import script obtains them from the official Docker Samples repository and records the commit. No Azure accounts or long-lived AWS access keys in GitHub are required.
 
 ## Architecture
 
@@ -13,12 +13,11 @@ This starter uses GitHub Actions + Amazon ECR + Amazon EKS + Argo CD. It preserv
 flowchart TD
   D[Developer] --> G[GitHub main branch]
   G --> CI[GitHub Actions: build and integration test]
-  CI -->|OIDC short-lived credentials| IAM[AWS IAM role]
-  CI -->|3 SHA-tagged images| ECR[Amazon ECR]
+  CI -->|3 SHA-tagged images| HUB[Docker Hub]
   CI -->|GitOps commit| K[Git: k8s/kustomization.yaml]
   K --> A[Argo CD on EKS]
   A -->|reconcile| E[EKS workload deployments]
-  ECR -->|pull via worker node IAM role| E
+  HUB -->|public images| E
   subgraph Voting namespace
     V[Python vote] --> R[Redis]
     R --> W[.NET worker]
@@ -37,24 +36,24 @@ flowchart TD
 | Azure VM/hosted agent | GitHub-hosted Ubuntu runner; local Linux/WSL or EC2 admin workstation |
 | Azure DevOps Repos | GitHub repository |
 | Azure Pipelines | .github/workflows/ci-gitops.yml |
-| ACR | Three ECR repositories with immutable tags |
+| ACR | Three public Docker Hub repositories with source-SHA tags |
 | AKS | EKS managed nodegroup provisioned by eksctl |
-| ACR imagePullSecret | EKS node IAM permissions for private ECR |
+| ACR imagePullSecret | Not needed for public Docker Hub images |
 | Azure PAT Bash script | GitHub's short-lived workflow token updates Kustomize |
 | Argo CD NodePort | Private ClusterIP + kubectl port-forward |
 | Kubernetes original YAML | AWS-compatible, single namespace, probes and resource requests |
 
 ## Estimated time
 
-12.5–18 hours of active work; reserve 16–22 hours including learning and debugging. A workflow and infrastructure setup can be completed in less time if you already know IAM and EKS. Keep EKS off until CI passes. EKS control plane standard support alone costs $0.10 per hour, plus EC2, EBS, IPv4, ECR storage, data transfer and taxes. See https://aws.amazon.com/eks/pricing/ and AWS Pricing Calculator. Set a budget alert before provisioning; alerts are not spending caps.
+12.5–18 hours of active work; reserve 16–22 hours including learning and debugging. A workflow and infrastructure setup can be completed in less time if you already know IAM and EKS. Keep EKS off until CI passes. EKS control plane standard support alone costs $0.10 per hour, plus EC2, EBS, IPv4, data transfer and taxes. See https://aws.amazon.com/eks/pricing/ and AWS Pricing Calculator. Set a budget alert before provisioning; alerts are not spending caps.
 
 ## Before starting
 
 - Bash (Ubuntu/WSL2, or Ubuntu EC2), Git, Docker Engine and Compose V2, curl, Python 3 (for static tests).
 - AWS CLI v2, kubectl compatible with selected EKS version, up-to-date eksctl.
-- AWS CLI credentials configured via IAM Identity Center or other authorized short-lived credentials. Use a lab account and a role authorized to create IAM, ECR, VPC, CloudFormation and EKS resources. Never use root credentials.
+- AWS CLI credentials configured via IAM Identity Center or other authorized short-lived credentials. Use a lab account and a role authorized to create IAM, VPC, CloudFormation and EKS resources. Never use root credentials.
 - GitHub account; create a new empty repository (main branch, unprotected for this lab's bot commit). Public is simplest for Argo CD; private supported with a read-only credential configured in Argo CD. Do not publish actual passwords/tokens. Branch protection will require a PR-based alternative to direct bot pushes.
-- Region fixed to Mumbai (`ap-south-1`) in scripts and CI. To change it, update ECR/IAM scripts, EKS config, workflow, and update-images.sh validation consistently.
+- Region fixed to Mumbai (`ap-south-1`) in AWS infrastructure scripts; Docker Hub CI is region-independent.
 - All commands below run from this extracted project root unless stated otherwise. The package does not provision an EC2 admin instance; use your existing host or WSL. If using EC2, restrict SSH to your IP and SSH-forward local browser ports instead of opening application ports.
 - Verify tools: `git --version; docker --version; docker compose version; aws --version; kubectl version --client; eksctl version`.
 - Verify AWS account: `aws sts get-caller-identity`. Do not paste credentials into chat or GitHub.
@@ -80,23 +79,22 @@ The test checks HTTP on both frontends, submits a fresh vote and checks that the
 
 The original snapshot is under upstream/. Modify upstream/vote/app.py to change the two voting labels (observe the actual option variables). The build contexts are upstream/vote, upstream/result and upstream/worker. No modification to upstream app logic is necessary for the AWS adaptation.
 
-## Phase 2 — Create ECR and GitHub CI identity (1–1.5 hours)
+## Phase 2 — Create Docker Hub repositories and CI credentials
 
-```bash
-bash scripts/create-ecr.sh
-```
+Create three **public** repositories in your personal Docker Hub namespace:
 
-In IAM console > Identity providers, check whether `token.actions.githubusercontent.com` exists. If not, add an OpenID Connect provider: provider URL `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`. Do not create a new provider if there is an existing one. The IAM identity provider is shared, so the cleanup script intentionally retains it.
+- vottingapp-vote
+- vottingapp-result
+- vottingapp-worker
 
-Create new empty GitHub repository, then substitute your exact OWNER/REPO:
+Public images are visible to anyone: never embed secrets or private material. Public repositories avoid Kubernetes image pull credentials; Docker Hub rate limits and fair-use policies still apply.
 
-```bash
-bash scripts/create-ci-role.sh OWNER/REPO
-```
+In Docker Hub account settings create a personal access token with repository Read & Write permissions, an appropriate expiration, and no Delete or Cloud Sandboxes access. Store the token only as a GitHub Actions repository secret:
 
-The output is an IAM role ARN. Go to GitHub repo > Settings > Secrets and variables > Actions > Variables > New repository variable. Name it `AWS_ROLE_ARN` and enter that ARN. Enable Actions. The IAM trust restricts tokens to your exact repository and main branch; the permissions restrict ECR publishing to the three project repositories. AWS credentials are temporary. Never place a personal access key in the workflow.
+- Repository variable `DOCKERHUB_USERNAME`: your Docker Hub username (not display name).
+- Repository secret `DOCKERHUB_TOKEN`: the Docker Hub token.
 
-If the role already exists, inspect it instead of overriding it. A failed role policy setup can be repaired in IAM console. Give IAM a few moments to propagate.
+Enable GitHub Actions. The workflow uses no AWS credentials. AWS CLI authorization and EKS infrastructure IAM roles remain necessary for creating/operating EKS. Do not create an AWS OIDC provider or ECR repositories for this variant.
 
 ## Phase 3 — Push project and run CI (2–3 hours)
 
@@ -110,17 +108,16 @@ git remote add origin https://github.com/OWNER/REPO.git
 git push -u origin main
 ```
 
-Use your normal Git authentication, e.g. GitHub CLI or credential manager. Do not include a token in the remote URL. Check Actions > Project 29 AWS CI and GitOps. The first run should build all 3 images, run the Compose/SQL smoke test, assume the AWS IAM role, push all images and commit image tags to k8s/kustomization.yaml. ECR tags equal the **source commit SHA**, not the subsequent GitOps commit. The workflow refuses to overwrite a newer main commit. If main changes mid-run, rerun CI for the newest main commit using workflow_dispatch.
+Before triggering CI, make sure `upstream/vote/Dockerfile`, `upstream/result/Dockerfile` and `upstream/worker/Dockerfile` are committed, together with the imported application source and its license. A starter-only GitHub checkout cannot build the app. Use your normal Git authentication, e.g. GitHub CLI or credential manager. Do not include a token in the remote URL. Check Actions > Project 29 AWS CI and GitOps (Docker Hub). The first run should build all 3 images, run the Compose/SQL smoke test, authenticate to Docker Hub, push all images and commit image tags to k8s/kustomization.yaml. Docker Hub image tags equal the **source commit SHA**, not the subsequent GitOps commit. The workflow refuses to overwrite a newer main commit. If main changes mid-run, rerun CI for the newest main commit using workflow_dispatch.
 
 ```bash
 git pull --ff-only
 cat k8s/kustomization.yaml
-for s in vote result worker; do
-  aws ecr describe-images --region ap-south-1 --repository-name "project29/$s" --query 'imageDetails[*].imageTags' --output json
-done
+# Inspect published tags in Docker Hub or use an image reference from:
+kubectl kustomize k8s | grep 'image:'
 ```
 
-**Checkpoint:** No replace-me.invalid or bootstrap image tags should remain. Inspect the Actions log for a green build/test/publish and update-gitops job. No EKS cluster is needed yet. Re-running the same source SHA reuses existing immutable ECR tags.
+**Checkpoint:** No replace-me.invalid or bootstrap image tags should remain. Inspect the Actions log for a green build/test/publish and update-gitops job. No EKS cluster is needed yet. Source SHA tags are used rather than latest. Docker Hub default tags can be overwritten; rerunning a SHA may replace its image. Keep earlier tags for rollback, or configure registry-enforced immutability where supported.
 
 ## Phase 4 — Create EKS (2–3 hours)
 
@@ -139,11 +136,11 @@ kubectl --context project29 get nodes -o wide
 kubectl --context project29 get pods -A
 ```
 
-Provisioning can take 20–40+ minutes. EKS uses its managed control plane, one x86_64 t3.large managed node and gp3 root disk. NAT gateways are disabled; node is in a public subnet for outbound image pulls but has no inbound SSH rule. No public load balancer is created. Default eksctl managed node permissions allow pulling same-account ECR images; verify node role if ECR pulls fail. This is a cost-conscious lab, not HA. Verify the default Kubernetes version is still in standard support before creation. If the cluster is already in extended support, delete it or use a supported version in config.
+Provisioning can take 20–40+ minutes. EKS uses its managed control plane, one x86_64 t3.large managed node and gp3 root disk. NAT gateways are disabled; node is in a public subnet for outbound image pulls but has no inbound SSH rule. No public load balancer is created. Public Docker Hub images require outbound internet/DNS, not an imagePullSecret. The EKS node still needs its ordinary IAM permissions. This is a cost-conscious lab, not HA. Verify the default Kubernetes version is still in standard support before creation. If the cluster is already in extended support, delete it or use a supported version in config.
 
 ## Phase 5 — Understand the Kubernetes configuration
 
-`k8s/app.yaml` contains five Deployments and four ClusterIP Services. Names are fixed because the app resolves Redis at redis:6379 and PostgreSQL at db:5432. Worker is not exposed because it consumes the queue internally. `k8s/kustomization.yaml` applies namespace voting and replaces the three placeholder app images with ECR SHA tags.
+`k8s/app.yaml` contains five Deployments and four ClusterIP Services. Names are fixed because the app resolves Redis at redis:6379 and PostgreSQL at db:5432. Worker is not exposed because it consumes the queue internally. `k8s/kustomization.yaml` applies namespace voting and replaces the three placeholder app images with Docker Hub SHA tags.
 
 ```bash
 kubectl kustomize k8s
@@ -201,7 +198,7 @@ Open localhost:8080 to cast a vote and localhost:8081 to inspect the result. If 
 
 ## Phase 8 — Verify CI/CD and rollback (2–2.5 hours)
 
-1. Screenshot voting and result frontends, ECR repos/tags, EKS node readiness and Argo CD Synced/Healthy.
+1. Screenshot voting and result frontends, Docker Hub repos/tags, EKS node readiness and Argo CD Synced/Healthy.
 2. Submit a vote. Verify worker updated SQL:
    ```bash
    kubectl --context project29 -n voting exec deploy/db -- psql -U postgres -d postgres -c 'SELECT COUNT(*) FROM votes;'
@@ -220,16 +217,16 @@ Open localhost:8080 to cast a vote and localhost:8081 to inspect the result. If 
    git revert <GITOPS_COMMIT_TO_REVERT>
    git push
    ```
-   The revert alters only k8s/ and will not trigger the build workflow. Argo CD should reconcile the old image tags. This rolls back deployed image versions, **not** the Git source code or database state. Ensure prior ECR images still exist. If you then trigger another build, the current source code will be published again.
+   The revert alters only k8s/ and will not trigger the build workflow. Argo CD should reconcile the old image tags. This rolls back deployed image versions, **not** the Git source code or database state. Ensure prior Docker Hub images still exist. If you then trigger another build, the current source code will be published again.
 7. Take rollback evidence, note any errors and fixes. Do not claim results you did not actually validate.
 
 ## Troubleshooting
 
 | Symptom | Checks |
 |---|---|
-| AWS OIDC AccessDenied | AWS_ROLE_ARN configured, exact OWNER/REPO in role trust, main branch, audience sts.amazonaws.com, provider exists |
-| ECR push denied | permissions on project29/vote, result, worker; AWS region matches; inspect IAM role |
-| ImagePullBackOff | ECR SHA exists, kubelet node role has ECR pull permission, node outbound internet/DNS, describe pod |
+| Docker Hub login denied | DOCKERHUB_USERNAME variable, DOCKERHUB_TOKEN secret, token expiry and permissions |
+| Docker Hub push denied | check username, three repositories and token Read & Write permissions |
+| ImagePullBackOff | Docker Hub SHA exists, repo is public, node outbound internet/DNS and rate limits, describe pod |
 | CrashLoopBackOff worker | inspect worker logs; confirm Redis/db services; verify Postgres sample user/password |
 | Pending or init pods | describe pod; wait for DB/Redis readiness; node capacity; inspect pod events |
 | Argo CD OutOfSync | repo URL, main branch, k8s path, private repo authentication; inspect app status |
@@ -248,15 +245,15 @@ kubectl --context project29 -n argocd describe application project29-voting
 
 ## Phase 9 — Resume evidence and cleanup (1–1.5 hours)
 
-Save your own screenshots and a short summary with architecture, service ports, CI path, IAM, GitOps code, rollback and lessons learned. Sample resume bullet (only after verification): "Implemented an AWS EKS GitOps microservices pipeline with GitHub Actions, IAM OIDC and ECR, validating automatic Argo CD sync and rollback."
+Save your own screenshots and a short summary with architecture, service ports, CI path, IAM, GitOps code, rollback and lessons learned. Sample resume bullet (only after verification): "Implemented an AWS EKS GitOps microservices pipeline with GitHub Actions and Docker Hub, validating automatic Argo CD sync and rollback."
 
-Delete AWS resources when done. The cleanup script removes EKS, project ECR repositories and the named CI role, and requires explicit typed confirmation. It intentionally leaves the shared IAM OIDC provider. Do not use it if these names existed before this project or contain other workloads.
+Delete AWS resources when done. The cleanup script removes the named EKS cluster and requires explicit typed confirmation. It does not delete registry or unrelated IAM resources. Do not use it if the cluster existed before this project or contains other workloads. Remove unneeded Docker Hub demo images and revoke the token separately.
 
 ```bash
 bash scripts/cleanup.sh
 ```
 
-If you only completed ECR/IAM phases or cleanup partially failed, delete the specific project-owned resources through the AWS console; do not create a cluster just to delete it. Inspect CloudFormation, EC2, EBS, VPC, public IPv4, load balancers, ECR and Billing for leftover items. Billing may lag. Local `docker compose down -v` removes your sample local votes.
+If you have not created EKS or cleanup partially failed, delete the specific project-owned resources through the AWS console; do not create a cluster just to delete it. Inspect CloudFormation, EC2, EBS, VPC, public IPv4, load balancers and Billing for leftover items. Billing may lag. Local `docker compose down -v` removes your sample local votes.
 
 ## Validation scope and known limitations
 
@@ -268,6 +265,6 @@ This package is a starter overlay. The authoring environment could not clone Git
 - Application: https://github.com/dockersamples/example-voting-app
 - AWS EKS setup: https://docs.aws.amazon.com/eks/latest/eksctl/creating-and-managing-clusters.html
 - EKS endpoint access: https://docs.aws.amazon.com/eks/latest/eksctl/vpc-cluster-access.html
-- EKS ECR IAM: https://docs.aws.amazon.com/AmazonECR/latest/userguide/ECR_on_EKS.html
-- GitHub AWS OIDC: https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws
+- Docker Hub access tokens: https://docs.docker.com/security/access-tokens/personal-access-tokens/
+- Docker Hub usage: https://docs.docker.com/docker-hub/usage/
 - Argo CD: https://argo-cd.readthedocs.io/en/stable/getting_started/
