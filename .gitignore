@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+infra/eks.local.yaml
+*.pem
+*.tfstate*
+.kube/
+__pycache__/

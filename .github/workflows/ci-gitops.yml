@@ -1,0 +1,93 @@
+name: Project 29 AWS CI and GitOps
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'upstream/**'
+      - 'compose.yaml'
+      - 'scripts/smoke-compose.sh'
+      - 'scripts/update-images.sh'
+      - '.github/workflows/ci-gitops.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: none
+concurrency:
+  group: project29-main
+  cancel-in-progress: true
+jobs:
+  build-test-publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      registry: ${{ steps.publish.outputs.registry }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and integration test all services
+        run: |
+          docker compose up -d --build
+          bash scripts/smoke-compose.sh
+      - name: Configure AWS temporary credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+      - name: Publish commit-tagged images
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          account="$(aws sts get-caller-identity --query Account --output text)"
+          registry="$account.dkr.ecr.ap-south-1.amazonaws.com"
+          aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin "$registry"
+          for service in vote result worker; do
+            if aws ecr describe-images --region ap-south-1 --repository-name "project29/$service" --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+              echo "Reusing immutable image from an earlier attempt: $service"
+            else
+              docker tag "project29-$service:local" "$registry/project29/$service:$GITHUB_SHA"
+              docker push "$registry/project29/$service:$GITHUB_SHA"
+            fi
+            aws ecr describe-images --region ap-south-1 --repository-name "project29/$service" --image-ids imageTag="$GITHUB_SHA" >/dev/null
+          done
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Clean up test containers
+        if: always()
+        run: docker compose down -v
+  update-gitops:
+    needs: build-test-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Update desired image versions
+        env:
+          REGISTRY: ${{ needs.build-test-publish.outputs.registry }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          # Do not overwrite a newer main commit with an older build.
+          if [[ "$(git rev-parse origin/main)" != "$SOURCE_SHA" ]]; then
+            echo "Main changed during build; run the workflow for the latest main commit."
+            exit 1
+          fi
+          git checkout --detach "$SOURCE_SHA"
+          bash scripts/update-images.sh "$REGISTRY" "$SOURCE_SHA"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/kustomization.yaml
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "gitops: deploy ${SOURCE_SHA:0:12}"
+          # No force push. A racing source commit will reject this safely.
+          git push origin HEAD:main

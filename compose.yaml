@@ -1,0 +1,47 @@
+# Development/integration test only. Same service DNS names as Kubernetes.
+services:
+  vote:
+    image: project29-vote:local
+    build: ./upstream/vote
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      redis:
+        condition: service_healthy
+  result:
+    image: project29-result:local
+    build: ./upstream/result
+    ports:
+      - "127.0.0.1:8081:80"
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    image: project29-worker:local
+    build: ./upstream/worker
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres # upstream sample default; isolated lab ONLY
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - db-data:/var/lib/postgresql/data
+volumes:
+  db-data:

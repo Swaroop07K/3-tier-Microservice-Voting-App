@@ -1,0 +1,30 @@
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+metadata:
+  name: project29-eks
+  region: ap-south-1
+  # Omitted version: use a supported default from an up-to-date eksctl.
+  tags:
+    Project: project29
+vpc:
+  nat:
+    gateway: Disable
+  clusterEndpoints:
+    publicAccess: true
+    privateAccess: true
+  publicAccessCIDRs:
+    - REPLACE_WITH_YOUR_PUBLIC_IPV4/32
+managedNodeGroups:
+  - name: project29-lab
+    instanceType: t3.large
+    amiFamily: AmazonLinux2023
+    desiredCapacity: 1
+    minSize: 1
+    maxSize: 1
+    privateNetworking: false
+    volumeSize: 30
+    volumeType: gp3
+    ssh:
+      allow: false
+    tags:
+      Project: project29
