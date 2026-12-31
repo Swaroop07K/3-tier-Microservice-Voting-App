@@ -1,4 +1,4 @@
-# Project 29 — AWS Microservices CI/CD with GitOps
+AWS Microservices CI/CD with GitOps
 
 ## Implementation Results
 
